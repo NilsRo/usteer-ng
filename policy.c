@@ -42,16 +42,32 @@ below_assoc_threshold(struct usteer_node *node_cur, struct usteer_node *node_new
 	return n_assoc_new <= n_assoc_cur;
 }
 
-static bool
-better_signal_strength(int signal_cur, int signal_new)
+static uint32_t
+better_signal_strength(struct sta_info *si_cur, struct sta_info *si_new)
 {
-	const bool is_better = signal_new - signal_cur
+	struct usteer_node *node_cur = si_cur->node;
+	struct usteer_node *node_new = si_new->node;
+	const bool is_better = si_new->signal - si_cur->signal
 				> (int) config.signal_diff_threshold;
+	bool current_is_2ghz = node_cur->freq < 4000;
+	bool new_is_2ghz = node_new->freq < 4000;
+
+	if (current_is_2ghz != new_is_2ghz) {
+		if (!new_is_2ghz &&
+		    si_new->signal >= usteer_snr_to_signal(node_new, config.band_steering_min_snr)) {
+			return (1 << UEV_SELECT_REASON_SIGNAL) |
+			       (1 << UEV_SELECT_REASON_BAND);
+		}
+
+		if (!current_is_2ghz &&
+		    si_cur->signal >= usteer_snr_to_signal(node_cur, config.band_steering_min_snr))
+			return 0;
+	}
 
 	if (!config.signal_diff_threshold)
-		return false;
+		return 0;
 
-	return is_better;
+	return is_better ? (1 << UEV_SELECT_REASON_SIGNAL) : 0;
 }
 
 static bool
@@ -90,7 +106,6 @@ is_better_candidate(struct sta_info *si_cur, struct sta_info *si_new)
 {
 	struct usteer_node *current_node = si_cur->node;
 	struct usteer_node *new_node = si_new->node;
-	int current_signal = si_cur->signal;
 	int new_signal = si_new->signal;
 	uint32_t reasons = 0;
 
@@ -104,8 +119,7 @@ is_better_candidate(struct sta_info *si_cur, struct sta_info *si_new)
 	    !below_assoc_threshold(new_node, current_node))
 		reasons |= (1 << UEV_SELECT_REASON_NUM_ASSOC);
 
-	if (better_signal_strength(current_signal, new_signal))
-		reasons |= (1 << UEV_SELECT_REASON_SIGNAL);
+	reasons |= better_signal_strength(si_cur, si_new);
 
 	if (has_better_load(current_node, new_node))
 		reasons |= (1 << UEV_SELECT_REASON_LOAD);
@@ -118,7 +132,7 @@ find_better_candidate(struct sta_info *si_ref, struct uevent *ev, uint32_t requi
 {
 	struct sta_info *si, *candidate = NULL;
 	struct sta *sta = si_ref->sta;
-	uint32_t reasons;
+	uint32_t reasons, candidate_reasons = 0;
 
 	list_for_each_entry(si, &sta->nodes, list) {
 		if (si == si_ref)
@@ -145,8 +159,15 @@ find_better_candidate(struct sta_info *si_ref, struct uevent *ev, uint32_t requi
 			ev->select_reasons = reasons;
 		}
 
-		if (!candidate || si->signal > candidate->signal)
+		if (!candidate ||
+		    ((reasons & (1 << UEV_SELECT_REASON_BAND)) &&
+		     !(candidate_reasons & (1 << UEV_SELECT_REASON_BAND))) ||
+		    ((reasons & (1 << UEV_SELECT_REASON_BAND)) ==
+		     (candidate_reasons & (1 << UEV_SELECT_REASON_BAND)) &&
+		     si->signal > candidate->signal)) {
 			candidate = si;
+			candidate_reasons = reasons;
+		}
 	}
 
 	return candidate;

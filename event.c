@@ -48,6 +48,7 @@ static const char * const uev_reason[] = {
 static const char * const uev_select_reason[] = {
 	[UEV_SELECT_REASON_NUM_ASSOC] = "n_assoc",
 	[UEV_SELECT_REASON_SIGNAL] = "signal",
+	[UEV_SELECT_REASON_BAND] = "band",
 	[UEV_SELECT_REASON_LOAD] = "load",
 };
 
