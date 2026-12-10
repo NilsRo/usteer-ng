@@ -83,22 +83,25 @@ static void
 usteer_sta_update_aggressiveness(struct sta *sta)
 {
 	struct blob_attr *cur;
+	const char *entry;
 	int rem;
-	uint8_t *config_addr;
-	char config_entry[20];
-	char config_mac[18];
+	char sta_mac[18];
 
+	sprintf(sta_mac, MAC_ADDR_FMT, MAC_ADDR_DATA(sta->addr));
 	sta->aggressiveness = config.aggressiveness;
 	blobmsg_for_each_attr(cur, config.aggressiveness_mac_list, rem) {
-		strcpy(config_entry, blobmsg_get_string(cur));
-		if (strlen(config_entry) != 19)
+		if (blobmsg_type(cur) != BLOBMSG_TYPE_STRING)
 			continue;
-		strncpy(config_mac, config_entry, 18);
-		config_mac[17] = '\0';
-		config_addr = (uint8_t *) ether_aton(config_mac);
-		if (memcmp(config_addr, sta->addr, 6) != 0)
+
+		entry = blobmsg_get_string(cur);
+		if (strlen(entry) != 19 || entry[17] != ',' ||
+		    entry[18] < '0' || entry[18] > '9')
 			continue;
-		sta->aggressiveness = config_entry[18] - '0';
+
+		if (strncmp(entry, sta_mac, 17) != 0)
+			continue;
+
+		sta->aggressiveness = entry[18] - '0';
 		MSG(DEBUG, "Set aggressiveness for station " MAC_ADDR_FMT " from config to %d\n",
 			MAC_ADDR_DATA(sta->addr), sta->aggressiveness);
 		break;
