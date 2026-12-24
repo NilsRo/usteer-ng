@@ -7,6 +7,10 @@ on:
         description: 'Optional OpenWrt override. Leave empty to resolve the latest release and snapshot automatically.'
         required: false
         type: string
+      archs:
+        description: 'Optional architectures to build, separated by spaces or commas (e.g. "aarch64_cortex-a53 x86_64"). Leave empty to build all.'
+        required: false
+        type: string
 
 env:
   CARGO_TERM_COLOR: always
@@ -18,6 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       versions: ${{ steps.resolve.outputs.versions }}
+      archs: ${{ steps.select-archs.outputs.archs }}
     steps:
       - name: Resolve latest release and snapshot
         id: resolve
@@ -62,6 +67,86 @@ jobs:
         env:
           INPUT_OPENWRT_VERSION: ${{ github.event.inputs.openwrt_version }}
 
+      - name: Select architectures
+        id: select-archs
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+
+          ALL_ARCHS = [
+              ## aarch64-unknown-linux-musl #####
+              "aarch64_cortex-a53",           # OK
+              "aarch64_cortex-a72",           # OK
+              "aarch64_cortex-a76",           # OK
+              "aarch64_generic",              # OK
+              ## arm-unknown-linux-musleabi* ####
+              "arm_arm1176jzf-s_vfp",         # OK
+              "arm_arm926ej-s",               # OK
+              "arm_cortex-a15_neon-vfpv4",    # OK
+              "arm_cortex-a5_vfpv4",          # OK
+              "arm_cortex-a7",                # OK
+              "arm_cortex-a7_neon-vfpv4",     # OK
+              "arm_cortex-a7_vfpv4",          # OK
+              "arm_cortex-a8_vfpv3",          # OK
+              "arm_cortex-a9",                # OK
+              "arm_cortex-a9_neon",           # OK
+              "arm_cortex-a9_vfpv3-d16",      # OK
+              "arm_fa526",                    # OK
+              "arm_xscale",                   # OK
+              "armeb_xscale",                 # OK
+              ## loongarch64-unknown-linux-musl #
+              "loongarch64_generic",          # OK
+              ## riscv64gc-unknown-linux-musl ###
+              "riscv64_generic",              # OK
+              "riscv64_riscv64",              # OK
+              ## x86_64-unknown-linux-musl ######
+              "x86_64",                       # OK
+              ## i*86-unknown-linux-musl ########
+              "i386_pentium-mmx",             # OK
+              "i386_pentium4",                # OK
+              ## mips*-unknown-linux-musl #######
+              "mips64_mips64r2",              # OK
+              "mips64_octeonplus",            # OK
+              "mips64el_mips64r2",            # OK
+              "mips_24kc",                    # OK
+              "mips_4kec",                    # OK
+              "mips_mips32",                  # OK
+              "mipsel_24kc",                  # OK
+              "mipsel_24kc_24kf",             # OK
+              "mipsel_74kc",                  # OK
+              "mipsel_mips32",                # OK
+              ## powerpc*-unknown-linux-musl ####
+              "powerpc64_e5500",              # OK
+              "powerpc_464fp",                # OK
+              "powerpc_8548",                 # OK
+          ]
+
+          raw = os.environ.get("INPUT_ARCHS", "")
+          requested = [a for a in re.split(r"[,\s]+", raw) if a]
+          if requested:
+              unknown = [a for a in requested if a not in ALL_ARCHS]
+              if unknown:
+                  print(f"Unknown architecture(s): {', '.join(unknown)}", file=sys.stderr)
+                  print(f"Valid architectures: {', '.join(ALL_ARCHS)}", file=sys.stderr)
+                  sys.exit(1)
+              selected = list(dict.fromkeys(requested))
+          else:
+              selected = ALL_ARCHS
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+              handle.write(f"archs={json.dumps(selected)}\n")
+
+          print(f"Selected {len(selected)} of {len(ALL_ARCHS)} architectures: {', '.join(selected)}")
+          PY
+        env:
+          INPUT_ARCHS: ${{ github.event.inputs.archs }}
+
   build:
     if: ${{ github.event_name != 'schedule' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/development' }}
     name: ${{ matrix.arch }} / ${{ matrix.version }} build
@@ -70,52 +155,7 @@ jobs:
     continue-on-error: true
     strategy:
       matrix:
-        arch:
-          ## aarch64-unknown-linux-musl #####
-          - aarch64_cortex-a53           # OK
-          - aarch64_cortex-a72           # OK
-          - aarch64_cortex-a76           # OK
-          - aarch64_generic              # OK
-          ## arm-unknown-linux-musleabi* ####
-          - arm_arm1176jzf-s_vfp         # OK
-          - arm_arm926ej-s               # OK
-          - arm_cortex-a15_neon-vfpv4    # OK
-          - arm_cortex-a5_vfpv4          # OK
-          - arm_cortex-a7                # OK
-          - arm_cortex-a7_neon-vfpv4     # OK
-          - arm_cortex-a7_vfpv4          # OK
-          - arm_cortex-a8_vfpv3          # OK
-          - arm_cortex-a9                # OK
-          - arm_cortex-a9_neon           # OK
-          - arm_cortex-a9_vfpv3-d16      # OK
-          - arm_fa526                    # OK
-          - arm_xscale                   # OK
-          - armeb_xscale                 # OK
-          ## loongarch64-unknown-linux-musl #
-          - loongarch64_generic          # OK
-          ## riscv64gc-unknown-linux-musl ###
-          - riscv64_generic              # OK
-          - riscv64_riscv64              # OK
-          ## x86_64-unknown-linux-musl ######
-          - x86_64                       # OK
-          ## i*86-unknown-linux-musl ########
-          - i386_pentium-mmx             # OK
-          - i386_pentium4                # OK
-          ## mips*-unknown-linux-musl #######
-          - mips64_mips64r2              # OK 
-          - mips64_octeonplus            # OK
-          - mips64el_mips64r2            # OK
-          - mips_24kc                    # OK
-          - mips_4kec                    # OK
-          - mips_mips32                  # OK
-          - mipsel_24kc                  # OK
-          - mipsel_24kc_24kf             # OK
-          - mipsel_74kc                  # OK
-          - mipsel_mips32                # OK
-          ## powerpc*-unknown-linux-musl ####
-          - powerpc64_e5500              # OK
-          - powerpc_464fp                # OK
-          - powerpc_8548                 # OK
+        arch: ${{ fromJSON(needs.prepare.outputs.archs) }}
         version: ${{ fromJSON(needs.prepare.outputs.versions) }}
 
     steps:
@@ -132,9 +172,24 @@ jobs:
           FIXUP: 1
 
       - name: List outputs
+        id: outputs
         run: |
           find bin/packages
-          
+
+          # Detect package version for artifact naming
+          # apk: usteer-ng-<ver>.apk, ipk: usteer-ng_<ver>_<arch>.ipk
+          pkg_dir=bin/packages/${{ matrix.arch }}/action
+          pkg_version=unknown
+          apk=$(ls "$pkg_dir"/usteer-ng-*.apk 2>/dev/null | head -n 1 || true)
+          ipk=$(ls "$pkg_dir"/usteer-ng_*.ipk 2>/dev/null | head -n 1 || true)
+          if [ -n "$apk" ]; then
+            pkg_version=$(basename "$apk" .apk); pkg_version=${pkg_version#usteer-ng-}
+          elif [ -n "$ipk" ]; then
+            pkg_version=$(basename "$ipk" .ipk); pkg_version=${pkg_version#usteer-ng_}; pkg_version=${pkg_version%%_*}
+          fi
+          echo "Package version: $pkg_version"
+          echo "pkg_version=$pkg_version" >> "$GITHUB_OUTPUT"
+
           # Renaming APK files to include architecture suffix
           # e.g., librespot_0.8.0-r1.apk -> librespot_0.8.0-r1_aarch64_cortex-a53.apk
           if ls bin/packages/${{ matrix.arch }}/action/*.apk 1> /dev/null 2>&1; then
@@ -150,7 +205,7 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: ls-${{ matrix.arch }}-${{ matrix.version }}
+          name: usteer-ng-${{ steps.outputs.outputs.pkg_version }}_${{ matrix.arch }}_${{ matrix.version }}
           retention-days: 14
           path: |
             bin/packages/${{ matrix.arch }}/action/*.ipk
